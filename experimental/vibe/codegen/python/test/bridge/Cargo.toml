@@ -24,6 +24,12 @@ quent-instrumentation = {
 quent-io = { path = "../../../../../../crates/io", default-features = false, features = ["ndjson", "collector"] }
 serde = { version = "1", features = ["derive"] }
 
+[target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
+nvtx = { version = "2", default-features = false, features = ["std"] }
+nvtx-injection = { path = "../../../../../../integrations/nvtx/injection", features = ["static-injection"] }
+quent-nvtx-bridge = { path = "../../../../../../integrations/nvtx/bridge" }
+quent-nvtx-events = { path = "../../../../../../integrations/nvtx/events" }
+
 [build-dependencies]
 quent-instrumentation-build = { path = "../../../../../../crates/instrumentation-build" }
 quent-schema-codegen-python = { path = "../.." }

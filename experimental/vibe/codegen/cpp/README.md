@@ -128,14 +128,14 @@ Dropping the context closes and drains the capture queue, joins the worker,
 and waits for the observer to flush before releasing the schema context.
 Moving the context preserves this ownership.
 
-Hook registration is one-shot per process. Constructing another capture-enabled
-context returns an error without ending the first context's capture. Destroying
-the capturing context does not permit capture to restart. Disabled contexts do
-not claim the hook. Events emitted during context destruction may be discarded;
-events emitted after destruction are not exported. Stop and join NVTX producers
-before destroying the context if complete capture is required. Do not destroy
-the context on its exporter or Quent runtime worker: joining the capture worker
-there can deadlock.
+The process-global hook forwards to one capture-enabled context at a time.
+Constructing another capture-enabled context returns an error without ending the
+first context's capture. Destroying the capturing context permits a later
+context to start capture; disabled contexts do not claim the hook. Events
+emitted during context destruction or while no capture is active may be
+discarded. Stop and join NVTX producers before destroying the context if
+complete capture is required. Do not destroy the context on its exporter or
+Quent runtime worker: joining the capture worker there can deadlock.
 
 The readme example bridge offers a Cargo `nvtx` feature to demonstrate opt-in
 generation:

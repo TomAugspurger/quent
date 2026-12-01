@@ -15,6 +15,7 @@
 //!   for the exporter that is executing it and deadlock.
 
 use std::io;
+use std::sync::{LazyLock, Mutex};
 use std::thread::{self, JoinHandle};
 
 use nvtx_injection::Record;
@@ -39,6 +40,14 @@ enum Message {
     Stop,
 }
 
+#[derive(Default)]
+struct HookState {
+    installed: bool,
+    active: Option<(Uuid, UnboundedSender<Message>)>,
+}
+
+static HOOK_STATE: LazyLock<Mutex<HookState>> = LazyLock::new(|| Mutex::new(HookState::default()));
+
 /// Error starting an NVTX capture.
 #[derive(Debug, Error)]
 pub enum CaptureError {
@@ -46,15 +55,18 @@ pub enum CaptureError {
     Spawn(#[from] io::Error),
     #[error(transparent)]
     InstallHook(#[from] nvtx_injection::InstallHookError),
+    #[error("an NVTX capture is already active in this process")]
+    AlreadyActive,
 }
 
 /// Forwards NVTX records and flushes the observer on a dedicated worker.
 ///
-/// Installation is one-shot per process, including after this value is dropped.
-/// On normal completion, dropping the capture closes its queue, drains accepted
-/// records, and waits for the observer's exporter to flush. Later calls and
-/// calls racing with shutdown may be discarded.
+/// The process-global hook is installed once and forwards to at most one active
+/// capture. On normal completion, dropping the capture closes its queue, drains
+/// accepted records, and waits for the observer's exporter to flush. A later
+/// capture may then replace it. Calls racing with shutdown may be discarded.
 pub struct Capture {
+    id: Uuid,
     sender: UnboundedSender<Message>,
     worker: Option<JoinHandle<()>>,
 }
@@ -64,40 +76,62 @@ impl Capture {
     ///
     /// # Errors
     ///
-    /// Returns an error if the worker cannot start or an NVTX hook was already installed.
+    /// Returns an error if the worker cannot start, the hook cannot be
+    /// installed, or another capture is currently active.
     pub fn install(
         session: Uuid,
         observer: ObserverInner<NvtxEvent>,
     ) -> Result<Self, CaptureError> {
         let (sender, receiver) = mpsc::unbounded_channel();
+        let mut state = HOOK_STATE.lock().unwrap_or_else(|error| error.into_inner());
+        if state.active.is_some() {
+            return Err(CaptureError::AlreadyActive);
+        }
+        if !state.installed {
+            nvtx_injection::install_hook(|record| {
+                let sender = HOOK_STATE
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .active
+                    .as_ref()
+                    .map(|(_, sender)| sender.clone());
+                if let Some(sender) = sender
+                    && !sender.is_closed()
+                {
+                    let timestamp = timestamp();
+                    let thread_id =
+                        matches!(&record, Record::RangePush { .. } | Record::RangePop { .. })
+                            .then(current_thread_id);
+                    let _ = sender.send(Message::Record(QueuedRecord {
+                        record,
+                        timestamp,
+                        thread_id,
+                    }));
+                }
+            })?;
+            state.installed = true;
+        }
         let worker = thread::Builder::new()
             .name("quent-nvtx-bridge".into())
             .spawn(move || forward(receiver, observer, session))?;
-
+        let id = Uuid::now_v7();
+        state.active = Some((id, sender.clone()));
         let capture = Self {
-            sender: sender.clone(),
+            id,
+            sender,
             worker: Some(worker),
         };
-        nvtx_injection::install_hook(move |record| {
-            if !sender.is_closed() {
-                let timestamp = timestamp();
-                let thread_id =
-                    matches!(&record, Record::RangePush { .. } | Record::RangePop { .. })
-                        .then(current_thread_id);
-                let _ = sender.send(Message::Record(QueuedRecord {
-                    record,
-                    timestamp,
-                    thread_id,
-                }));
-            }
-        })?;
-
         Ok(capture)
     }
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
+        let mut state = HOOK_STATE.lock().unwrap_or_else(|error| error.into_inner());
+        if state.active.as_ref().is_some_and(|(id, _)| *id == self.id) {
+            state.active = None;
+        }
+        drop(state);
         let _ = self.sender.send(Message::Stop);
         if let Some(worker) = self.worker.take() {
             // Joining also waits for the worker-owned observer to flush. Doing
@@ -155,6 +189,7 @@ mod tests {
             forward(receiver, ObserverInner::noop(), Uuid::now_v7());
         });
         let capture = Capture {
+            id: Uuid::now_v7(),
             sender,
             worker: Some(worker),
         };

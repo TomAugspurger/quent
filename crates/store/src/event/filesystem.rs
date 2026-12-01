@@ -154,6 +154,19 @@ impl<M> Loader<M>
 where
     M: EventModel,
 {
+    /// Load an auxiliary payload stream that is not an entity in `M`.
+    pub fn payload_events<E>(&self) -> Result<EventIterator<E, Error>>
+    where
+        E: EventPayload + DeserializeOwned + 'static,
+    {
+        let mut files = Vec::new();
+        for &context_id in self.contexts.as_slice() {
+            let context = self.context(context_id)?;
+            files.extend(event_files(&context, E::NAME)?);
+        }
+        Ok(import_files::<E>(files))
+    }
+
     /// Returns the context directory after verifying that it exists and belongs to `M`.
     fn context(&self, context_id: Uuid) -> Result<PathBuf> {
         let context = self.root.join(context_id.to_string());

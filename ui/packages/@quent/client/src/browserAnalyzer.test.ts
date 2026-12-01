@@ -32,6 +32,17 @@ class TestWorker {
           id: request.id,
           error: { code: 'unsupported', message: 'data flow is unavailable' },
         });
+      } else if (request.operation === 'nvtxCatalog') {
+        this.reply({
+          id: request.id,
+          response:
+            '{"trace_start":0,"trace_end":1,"domains":[],"anomalies":{"orphan_range_ends":"0","orphan_range_pops":"0","orphan_resource_destroys":"0","reused_range_ids":"0","reused_resource_handles":"0","total":"0","is_faithful":true}}',
+        });
+      } else if (request.operation === 'nvtxViewport') {
+        this.reply({
+          id: request.id,
+          response: '{"viewport":{"start":0,"end":1},"domains":[],"statistics":[]}',
+        });
       }
     });
   }
@@ -74,6 +85,42 @@ describe('createBrowserAnalyzerClient', () => {
         num_bins: 1,
       })
     ).resolves.toBeNull();
+  });
+
+  it('routes NVTX requests with lossless origins and canonical selections', async () => {
+    const worker = new TestWorker();
+    const client = await createBrowserAnalyzerClient(worker, {
+      moduleUrl: 'analyzer.js',
+      dataUrl: 'trace.quent-browser',
+    });
+
+    await client.fetchNvtxCatalog('context', 18446744073709551615n);
+    await client.fetchNvtxViewport('context', 18446744073709551615n, {
+      viewport: { start: 0, end: 1 },
+      selections: [
+        {
+          domain_id: '9',
+          category_ids: [7, 3],
+          include_uncategorized: true,
+        },
+        {
+          domain_id: '2',
+          category_ids: [],
+          include_uncategorized: true,
+        },
+      ],
+    });
+
+    expect(worker.requests.at(-2)).toMatchObject({
+      operation: 'nvtxCatalog',
+      queryStartUnixNs: '18446744073709551615',
+    });
+    expect(worker.requests.at(-1)).toMatchObject({
+      operation: 'nvtxViewport',
+      request: {
+        selections: [{ domain_id: '2' }, { domain_id: '9', category_ids: [3, 7] }],
+      },
+    });
   });
 
   it('exposes typed worker failures', () => {

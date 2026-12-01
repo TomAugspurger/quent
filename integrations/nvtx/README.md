@@ -63,8 +63,10 @@ use the bridge to convert injection `Record`s.
 Create an observer, then pass it to `Capture::install` before the NVTX events to
 capture. See the [runnable example](example/src/main.rs) for the complete setup.
 
-Installation is one-shot. The hook remains installed after the capture is
-dropped, but events are discarded. An exporter that emits NVTX for every
+The process-global hook is installed once and forwards to one active capture.
+Dropping that capture drains its accepted events and permits a later capture to
+be installed; events emitted while no capture is active are discarded.
+Concurrent captures are rejected. An exporter that emits NVTX for every
 received NVTX event can generate an unbounded stream of events.
 
 Stop and join NVTX-producing threads before dropping the capture if all events

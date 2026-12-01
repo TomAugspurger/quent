@@ -13,6 +13,9 @@ import type {
   EntityListResponse,
   EntityRef,
   OperatorFilter,
+  NvtxCatalog,
+  NvtxViewportRequest,
+  NvtxViewportResponse,
   QueryBundle,
   QueryFilter,
   QueryListResponse,
@@ -20,6 +23,7 @@ import type {
   SingleTimelineResponse,
 } from '@quent/utils';
 import type { ApiClient } from './client';
+import { canonicalizeNvtxRequest } from './nvtxCanonical';
 
 export type BrowserAnalyzerOperation =
   | { operation: 'listEngines' }
@@ -45,6 +49,17 @@ export type BrowserAnalyzerOperation =
       operation: 'entityList';
       engineId: string;
       request: EntityListRequest<QueryFilter, OperatorFilter>;
+    }
+  | {
+      operation: 'nvtxCatalog';
+      contextId: string;
+      queryStartUnixNs: string;
+    }
+  | {
+      operation: 'nvtxViewport';
+      contextId: string;
+      queryStartUnixNs: string;
+      request: NvtxViewportRequest;
     };
 
 export type BrowserAnalyzerWorkerMessage =
@@ -206,7 +221,34 @@ export async function createBrowserAnalyzerClient(
     },
     fetchEntityList: (engineId, request) =>
       call<EntityListResponse>({ operation: 'entityList', engineId, request }),
-    fetchNvtxCatalog: async () => null,
-    fetchNvtxViewport: async () => null,
+    fetchNvtxCatalog: async (contextId, queryStartUnixNs) => {
+      try {
+        return await call<NvtxCatalog>({
+          operation: 'nvtxCatalog',
+          contextId,
+          queryStartUnixNs: queryStartUnixNs.toString(10),
+        });
+      } catch (error) {
+        if (error instanceof BrowserAnalyzerError && error.code === 'not-found') {
+          return null;
+        }
+        throw error;
+      }
+    },
+    fetchNvtxViewport: async (contextId, queryStartUnixNs, request) => {
+      try {
+        return await call<NvtxViewportResponse>({
+          operation: 'nvtxViewport',
+          contextId,
+          queryStartUnixNs: queryStartUnixNs.toString(10),
+          request: canonicalizeNvtxRequest(request),
+        });
+      } catch (error) {
+        if (error instanceof BrowserAnalyzerError && error.code === 'not-found') {
+          return null;
+        }
+        throw error;
+      }
+    },
   };
 }

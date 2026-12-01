@@ -71,6 +71,29 @@ where
     M: EventModel + filesystem::Model,
     <M as CombinedEventModel>::CombinedEvent: serde::Serialize,
 {
+    generate_bundle_with_payload::<M>(input, output, options, engine_id, |_, _, events| {
+        Ok(("postcard".to_owned(), postcard::to_allocvec(events)?))
+    })
+}
+
+/// Convert collector output or a ZIP archive with a model-specific payload.
+///
+/// The encoder receives the normalized input root, sorted context IDs, and
+/// sorted model events. It returns the codec discriminator and payload bytes.
+pub fn generate_bundle_with_payload<M>(
+    input: &Path,
+    output: &Path,
+    options: &BuildOptions<'_>,
+    engine_id: impl Fn(&Event<<M as CombinedEventModel>::CombinedEvent>) -> Option<Uuid>,
+    encode_payload: impl FnOnce(
+        &Path,
+        &[Uuid],
+        &[Event<<M as CombinedEventModel>::CombinedEvent>],
+    ) -> Result<(String, Vec<u8>)>,
+) -> Result<GenerationSummary>
+where
+    M: EventModel + filesystem::Model,
+{
     let input_is_directory = input.is_dir();
     let extracted;
     let mut root = if input_is_directory {
@@ -112,7 +135,7 @@ where
     let engine_id = *engine_ids.iter().next().expect("one engine was validated");
     let model_provenance = read_model_provenance(&root, &context_ids)?;
     let event_count = events.len();
-    let payload = postcard::to_allocvec(&events)?;
+    let (codec, payload) = encode_payload(&root, &context_ids, &events)?;
     drop(events);
     let quent = quent_events::build_info::quent();
     let metadata = Metadata {
@@ -122,7 +145,7 @@ where
         model_provenance,
         analyzer_revision: options.analyzer_revision.to_owned(),
         quent_revision: quent.commit.unwrap_or(quent.version),
-        codec: "postcard".into(),
+        codec,
         engine_id,
         context_ids: context_ids.clone(),
         capabilities: options.capabilities.clone(),

@@ -5,7 +5,7 @@ use quent_ref_target::RefTarget;
 use quent_schema::{DataType, Schema};
 
 use crate::common::{path_pascal, path_snake, py_safe, to_case};
-use crate::{GeneratedFile, Options};
+use crate::{GeneratedFile, NvtxSupport, Options};
 use convert_case::Case;
 use quent_fsm::{Fsm, SEQUENCE_FIELD_NAME};
 
@@ -145,10 +145,21 @@ pub(crate) fn emit(schema: &Schema, options: &Options) -> Vec<GeneratedFile> {
     output.push_str(
         "\nclass Context:\n    \"\"\"Owns observer factories for one telemetry context.\"\"\"\n",
     );
-    output
-        .push_str("    def __init__(self, options: ExporterOptions | None = None) -> None: ...\n");
+    if options.nvtx == NvtxSupport::Enabled {
+        output.push_str(
+            "    def __init__(self, options: ExporterOptions | None = None, *, capture_nvtx: bool = False) -> None: ...\n",
+        );
+    } else {
+        output.push_str(
+            "    def __init__(self, options: ExporterOptions | None = None) -> None: ...\n",
+        );
+    }
     output.push_str("    @property\n    def id(self) -> _uuid.UUID: ...\n");
     output.push_str("    @property\n    def closed(self) -> bool: ...\n");
+    if options.nvtx == NvtxSupport::Enabled {
+        output.push_str("    def start_nvtx_capture(self) -> None: ...\n");
+        output.push_str("    def stop_nvtx_capture(self) -> None: ...\n");
+    }
     output.push_str("    def close(self) -> None: ...\n");
     output.push_str("    def __enter__(self) -> Context: ...\n");
     output.push_str("    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None: ...\n");

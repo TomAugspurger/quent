@@ -733,6 +733,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "lock_api"
+version = "0.4.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
 name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -868,6 +877,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvtx"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "391c360728e281739513c10471cd0ede5dca6589914390b8007a511b2ab091ab"
+dependencies = [
+ "libc",
+ "nvtx-sys",
+ "spin",
+ "widestring",
+]
+
+[[package]]
 name = "nvtx-injection"
 version = "0.2.0"
 dependencies = [
@@ -878,9 +899,9 @@ dependencies = [
 
 [[package]]
 name = "nvtx-sys"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9d27db0c4b06b35ff598e53093f6c050df4b10dbda5f397f5ee39fbc5890498"
+checksum = "6487075dff3d392a6fa6a42a661c14fa35011e1b2e06ff435456bded512d341e"
 dependencies = [
  "bindgen",
  "cc",
@@ -1165,12 +1186,16 @@ dependencies = [
 name = "quent-codegen-python-test-bridge"
 version = "0.2.0"
 dependencies = [
+ "nvtx",
+ "nvtx-injection",
  "pyo3",
  "quent-collector-python",
  "quent-dynamic-attributes",
  "quent-instrumentation",
  "quent-instrumentation-build",
  "quent-io",
+ "quent-nvtx-bridge",
+ "quent-nvtx-events",
  "quent-schema-codegen-python",
  "quent-yaml",
  "serde",
@@ -2120,6 +2145,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "scopeguard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
 name = "scratch"
 version = "1.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2235,6 +2266,15 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "spin"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
+dependencies = [
+ "lock_api",
 ]
 
 [[package]]

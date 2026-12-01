@@ -64,6 +64,19 @@ equal timestamps are valid, and Quent does not enforce this requirement.
 Generated exceptions derive from `QuentError`. Nested options are rejected
 during generation because Python cannot distinguish `None` from `Some(None)`.
 
+## Optional NVTX capture
+
+Set `nvtx: NvtxSupport::Enabled` in generator options and add
+`quent-nvtx-bridge`, `quent-nvtx-events`, and `nvtx-injection` with its
+`static-injection` feature to the generated bridge. NVTX capture is supported
+on 64-bit Linux and requires an active exporter.
+
+Pass `capture_nvtx=True` to `Context`, or call `start_nvtx_capture()` after
+construction. `stop_nvtx_capture()` drains accepted events and permits another
+context in the process to claim the process-global hook. Only one context may
+capture at a time. When an embedded collector is enabled, its generated sink
+routes the auxiliary `NvtxEvent` stream alongside model events.
+
 ## Embedded collector server
 
 Set `collector_server: true` in generator options to expose `start_collector()`

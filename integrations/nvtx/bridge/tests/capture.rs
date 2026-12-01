@@ -102,4 +102,32 @@ fn captures_core_events_and_preserves_calling_thread_ids() {
     assert_eq!(push_ids, pop_ids);
     assert!(pushes.values().all(|count| *count == 1));
     assert!(pops.values().all(|count| *count == 1));
+    drop(events);
+
+    let replacement_events = Arc::new(Mutex::new(Vec::<NvtxEvent>::new()));
+    let replacement_exporter = EventCallback::<NvtxEvent>::new({
+        let replacement_events = Arc::clone(&replacement_events);
+        move |event| {
+            replacement_events.lock().unwrap().push(event.data.clone());
+        }
+    });
+    let replacement_session = Uuid::now_v7();
+    let replacement_context = ContextInner::try_new(replacement_session).unwrap();
+    let replacement_observer = replacement_context
+        .block_on(async {
+            replacement_context
+                .observer::<NvtxEvent>(&replacement_exporter)
+                .await
+        })
+        .unwrap();
+    let replacement_capture = Capture::install(replacement_session, replacement_observer).unwrap();
+    nvtx::mark(c"replacement");
+    drop(replacement_capture);
+    assert!(
+        replacement_events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, NvtxEvent::Mark { .. }))
+    );
 }

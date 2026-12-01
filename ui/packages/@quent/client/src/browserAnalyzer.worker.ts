@@ -16,6 +16,8 @@ interface BrowserServer {
   bulkTimelines(engineId: string, request: string): Promise<string>;
   dataFlowTimeline(engineId: string, request: string): Promise<string>;
   entities(engineId: string, request: string): Promise<string>;
+  nvtxCatalog(contextId: string, queryStartUnixNs: string): string;
+  nvtxViewport(contextId: string, queryStartUnixNs: string, request: string): string;
 }
 
 interface BrowserAnalyzerModule {
@@ -78,6 +80,16 @@ self.onmessage = async ({ data }: MessageEvent<BrowserAnalyzerWorkerRequest>) =>
         break;
       case 'entityList':
         response = await server.entities(data.engineId, JSON.stringify(data.request));
+        break;
+      case 'nvtxCatalog':
+        response = server.nvtxCatalog(data.contextId, data.queryStartUnixNs);
+        break;
+      case 'nvtxViewport':
+        response = server.nvtxViewport(
+          data.contextId,
+          data.queryStartUnixNs,
+          JSON.stringify(data.request)
+        );
         break;
       default:
         throw new BrowserAnalyzerError(

@@ -39,6 +39,8 @@ pub struct Options {
     pub browser_bundle_writer: Option<String>,
     /// Expose a model-specific factory for an embedded collector server.
     pub collector_server: bool,
+    /// Whether generated contexts can capture NVTX events.
+    pub nvtx: NvtxSupport,
     /// Generate an `<event>_at(timestamp_ns, ...)` variant of each event and
     /// transition method.
     ///
@@ -47,6 +49,16 @@ pub struct Options {
     /// because the generated method names can conflict with existing
     /// application methods.
     pub timestamped_methods: bool,
+}
+
+/// Optional NVTX capture support in generated bindings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NvtxSupport {
+    /// Preserve the API without NVTX dependencies.
+    #[default]
+    Disabled,
+    /// Allow active exporters to capture NVTX events.
+    Enabled,
 }
 
 /// Exporter constructors generated for a Python module.
@@ -85,6 +97,7 @@ impl Default for Options {
             exporters: Exporters::default(),
             browser_bundle_writer: None,
             collector_server: false,
+            nvtx: NvtxSupport::Disabled,
             timestamped_methods: false,
         }
     }
@@ -690,6 +703,7 @@ fn context(
     runtime: &syn::Path,
     io: &syn::Path,
 ) -> TokenStream {
+    let nvtx_enabled = options.nvtx == NvtxSupport::Enabled;
     let model = model_path(instrumentation, schema.name());
     let context_ty = quote! { #instrumentation::Context<#model> };
     let module_name = &options.module_name;
@@ -713,7 +727,12 @@ fn context(
         .any()
         .then(|| quote! { Options(#io::ExporterOptions), });
     let option_match = options.exporters.any().then(|| {
-        quote! { Some(ExporterKind::Options(options)) => <#context_ty>::try_new(options.clone()), }
+        quote! {
+            Some(ExporterKind::Options(options)) => {
+                let options = options.clone();
+                (<#context_ty>::try_new(options.clone()), Some(options))
+            }
+        }
     });
     let mut exporter_methods = Vec::new();
     if options.exporters.ndjson {
@@ -772,8 +791,55 @@ fn context(
             }
         }
     });
+    let nvtx_collector = (options.collector_server && nvtx_enabled).then(|| {
+        quote! {
+            struct NvtxCollectorContext {
+                model: #context_ty,
+                nvtx: #runtime::ObserverInner<quent_nvtx_events::NvtxEvent>,
+            }
+
+            impl #runtime::CollectorSink for NvtxCollectorContext {
+                fn ingest(
+                    &self,
+                    entity: &str,
+                    event: &[u8],
+                ) -> Result<(), Box<dyn std::error::Error>> {
+                    if entity == <quent_nvtx_events::NvtxEvent as #runtime::EventPayload>::NAME {
+                        let event = #runtime::deserialize_event::<
+                            quent_nvtx_events::NvtxEvent
+                        >(event)?;
+                        self.nvtx.send(event);
+                        Ok(())
+                    } else {
+                        #runtime::CollectorSink::ingest(&self.model, entity, event)
+                    }
+                }
+            }
+        }
+    });
+    let collector_factory = if nvtx_enabled {
+        quote! {
+            move |id| {
+                let model = <#context_ty>::try_with_id(id, output.clone())
+                    .map_err(|error| error.to_string())?;
+                let runtime = #runtime::ContextInner::try_new(id)
+                    .map_err(|error| error.to_string())?;
+                let nvtx = runtime.block_on(
+                    runtime.observer::<quent_nvtx_events::NvtxEvent>(&output)
+                ).map_err(|error| error.to_string())?;
+                Ok(NvtxCollectorContext { model, nvtx })
+            }
+        }
+    } else {
+        quote! {
+            move |id| <#context_ty>::try_with_id(id, output.clone())
+                .map_err(|error| error.to_string())
+        }
+    };
     let collector_start = options.collector_server.then(|| {
         quote! {
+            #nvtx_collector
+
             #[pyfunction]
             #[pyo3(signature = (output, *, bind_address = "127.0.0.1:0", advertised_host = None))]
             pub fn start_collector(
@@ -792,12 +858,96 @@ fn context(
                 ::quent_collector_python::Collector::start(
                     bind_address,
                     advertised_host,
-                    move |id| <#context_ty>::try_with_id(id, output.clone())
-                        .map_err(|error| error.to_string()),
+                    #collector_factory,
                 )
             }
         }
     });
+    let nvtx_fields = nvtx_enabled.then(|| {
+        quote! {
+            exporter: Option<#io::ExporterOptions>,
+            nvtx_capture: Option<quent_nvtx_bridge::Capture>,
+        }
+    });
+    let nvtx_initializers = nvtx_enabled.then(|| {
+        quote! {
+            exporter,
+            nvtx_capture: None,
+        }
+    });
+    let nvtx_start_on_create = nvtx_enabled.then(|| {
+        quote! {
+            if capture_nvtx {
+                context.start_nvtx_capture()?;
+            }
+        }
+    });
+    let constructor_signature = if nvtx_enabled {
+        quote! { #[pyo3(signature = (options=None, *, capture_nvtx=false))] }
+    } else {
+        quote! { #[pyo3(signature = (options=None))] }
+    };
+    let constructor_capture_parameter = nvtx_enabled.then(|| quote! { , capture_nvtx: bool });
+    let context_creation = if options.exporters.any() {
+        quote! {
+            let (result, exporter): (
+                Result<#context_ty, Box<dyn std::error::Error>>,
+                Option<#io::ExporterOptions>,
+            ) = match options.as_deref().map(|options| &options.inner) {
+                None | Some(ExporterKind::Noop) => (
+                    <#context_ty>::try_new(#runtime::Noop),
+                    None,
+                ),
+                #option_match
+            };
+        }
+    } else if nvtx_enabled {
+        quote! {
+            let _ = options;
+            let result = <#context_ty>::try_new(#runtime::Noop);
+            let exporter: Option<#io::ExporterOptions> = None;
+        }
+    } else {
+        quote! {
+            let _ = options;
+            let result = <#context_ty>::try_new(#runtime::Noop);
+        }
+    };
+    let nvtx_methods = nvtx_enabled.then(|| {
+        quote! {
+            /// Starts forwarding process NVTX events through this context's exporter.
+            pub fn start_nvtx_capture(&mut self) -> PyResult<()> {
+                if self.nvtx_capture.is_some() {
+                    return Ok(());
+                }
+                let context = self.inner.as_ref().ok_or_else(|| {
+                    ContextClosedError::new_err(
+                        format!("`{}` context is closed", #module_name),
+                    )
+                })?;
+                let exporter = self.exporter.as_ref().ok_or_else(|| {
+                    QuentError::new_err("NVTX capture requires an active exporter")
+                })?;
+                let context_id = context.id();
+                let runtime = #runtime::ContextInner::try_new(context_id)
+                    .map_err(|error| QuentError::new_err(error.to_string()))?;
+                let observer = runtime.block_on(
+                    runtime.observer::<quent_nvtx_events::NvtxEvent>(exporter)
+                ).map_err(|error| QuentError::new_err(error.to_string()))?;
+                self.nvtx_capture = Some(
+                    quent_nvtx_bridge::Capture::install(context_id, observer)
+                        .map_err(|error| QuentError::new_err(error.to_string()))?
+                );
+                Ok(())
+            }
+
+            /// Stops capture after draining accepted NVTX events.
+            pub fn stop_nvtx_capture(&mut self) {
+                self.nvtx_capture.take();
+            }
+        }
+    });
+    let nvtx_close = nvtx_enabled.then(|| quote! { self.nvtx_capture.take(); });
     quote! {
         #[allow(dead_code)]
         enum ExporterKind { Noop, #option_variant }
@@ -815,21 +965,29 @@ fn context(
 
         /// Owns observer factories for one telemetry context.
         #[pyclass(name = "Context")]
-        pub struct PyContext { inner: Option<#context_ty> }
+        pub struct PyContext {
+            #nvtx_fields
+            inner: Option<#context_ty>,
+        }
 
         #[pymethods]
         impl PyContext {
             #[new]
-            #[pyo3(signature = (options=None))]
-            pub fn new(options: Option<PyRef<'_, PyExporterOptions>>) -> PyResult<Self> {
-                let result = match options.as_deref().map(|options| &options.inner) {
-                    None | Some(ExporterKind::Noop) => <#context_ty>::try_new(#runtime::Noop),
-                    #option_match
-                };
+            #constructor_signature
+            pub fn new(
+                options: Option<PyRef<'_, PyExporterOptions>>
+                #constructor_capture_parameter
+            ) -> PyResult<Self> {
+                #context_creation
                 let inner = result.map_err(|error| {
                     QuentError::new_err(error.to_string())
                 })?;
-                Ok(Self { inner: Some(inner) })
+                let mut context = Self {
+                    #nvtx_initializers
+                    inner: Some(inner),
+                };
+                #nvtx_start_on_create
+                Ok(context)
             }
             #[getter]
             pub fn id(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -849,7 +1007,10 @@ fn context(
             /// Prevents this context from creating additional observers.
             ///
             /// Existing observers and handles remain usable and retain the exporter.
-            pub fn close(&mut self) { self.inner.take(); }
+            pub fn close(&mut self) {
+                #nvtx_close
+                self.inner.take();
+            }
             pub fn __enter__(slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> { slf }
             pub fn __exit__(
                 &mut self,
@@ -857,6 +1018,7 @@ fn context(
                 _exc_value: &Bound<'_, PyAny>,
                 _traceback: &Bound<'_, PyAny>,
             ) { self.close(); }
+            #nvtx_methods
             #(#observer_methods)*
         }
     }

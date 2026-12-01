@@ -5,9 +5,37 @@ use quent_schema::builder::SchemaBuilder;
 use quent_schema::test_utils::{entity, event};
 use quent_yaml::parse_from_str;
 
-use crate::{Exporters, GenerateError, Options, emit, emit_stubs};
+use crate::{Exporters, GenerateError, NvtxSupport, Options, emit, emit_stubs};
 
 const DEMO: &str = include_str!("../../../../../examples/readme/model.yaml");
+
+#[test]
+fn generates_opt_in_nvtx_capture_when_enabled() {
+    let schema = parse_from_str(DEMO, None).unwrap().schema;
+    let options = Options {
+        exporters: Exporters {
+            ndjson: true,
+            collector: true,
+            ..Default::default()
+        },
+        collector_server: true,
+        nvtx: NvtxSupport::Enabled,
+        ..Options::default()
+    };
+
+    let bridge = emit(&schema, &options).unwrap().remove(0);
+    assert!(bridge.content.contains("pub fn start_nvtx_capture("));
+    assert!(bridge.content.contains("pub fn stop_nvtx_capture("));
+    assert!(
+        bridge
+            .content
+            .contains("quent_nvtx_bridge::Capture::install(")
+    );
+    assert!(bridge.content.contains("struct NvtxCollectorContext"));
+    let stubs = emit_stubs(&schema, &options).unwrap();
+    assert!(stubs[0].content.contains("capture_nvtx: bool = False"));
+    assert!(stubs[0].content.contains("def start_nvtx_capture("));
+}
 
 #[test]
 fn generates_browser_bundle_writer_when_enabled() {

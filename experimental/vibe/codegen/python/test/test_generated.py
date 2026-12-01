@@ -3,10 +3,71 @@
 
 from collections import UserDict
 from pathlib import Path
+import struct
+import subprocess
+import sys
+import textwrap
 import uuid
 
 import pytest
 import quent_codegen_test as quent
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux" or struct.calcsize("P") != 8,
+    reason="generated NVTX live capture requires 64-bit Linux",
+)
+def test_generated_context_captures_and_restarts_nvtx(tmp_path: Path) -> None:
+    program = textwrap.dedent(
+        r"""
+        import ctypes
+        import importlib
+        import json
+        from pathlib import Path
+        import sys
+
+        import quent_codegen_test as quent
+
+        output = Path(sys.argv[1])
+        native = importlib.import_module("quent_codegen_test.quent_codegen_test")
+        library = ctypes.CDLL(native.__file__)
+        emit = library.quent_codegen_test_emit_nvtx
+        emit.argtypes = []
+        emit.restype = None
+
+        context_ids = []
+        for _ in range(2):
+            context = quent.Context(
+                quent.ExporterOptions.ndjson(output),
+                capture_nvtx=True,
+            )
+            context_ids.append(context.id)
+            emit()
+            context.close()
+
+        for context_id in context_ids:
+            event_dir = output / str(context_id) / "NvtxEvent"
+            events = [
+                json.loads(line)
+                for path in event_dir.iterdir()
+                for line in path.read_text().splitlines()
+                if line
+            ]
+            serialized = "\n".join(json.dumps(event["data"]) for event in events)
+            assert "python-generated-mark" in serialized
+            assert "python-generated-range" in serialized
+            assert '"Mark"' in serialized
+            assert '"RangePush"' in serialized
+            assert '"RangePop"' in serialized
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program, str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_timestamp_uses_quent_clock() -> None:

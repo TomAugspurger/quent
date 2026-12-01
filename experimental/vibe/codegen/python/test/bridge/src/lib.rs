@@ -26,3 +26,10 @@ mod browser {
 
 include!(concat!(env!("OUT_DIR"), "/model.rs"));
 include!(concat!(env!("OUT_DIR"), "/pyo3_bridge.rs"));
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn quent_codegen_test_emit_nvtx() {
+    nvtx::mark(c"python-generated-mark");
+    let _range = nvtx::LocalRange::new(c"python-generated-range");
+}

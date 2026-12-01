@@ -13,6 +13,10 @@ wasm = ["dep:js-sys", "dep:wasm-bindgen"]
 async-trait.workspace = true
 js-sys = { version = "0.3", optional = true }
 quent-analyzer = { path = "../../../crates/analyzer" }
+quent-events = { path = "../../../crates/events" }
+quent-nvtx-analyzer = { path = "../../../integrations/nvtx/analyzer" }
+quent-nvtx-events = { path = "../../../integrations/nvtx/events" }
+quent-nvtx-ui = { path = "../../../integrations/nvtx/ui" }
 quent-query-engine-analyzer = { path = "../analyzer" }
 quent-query-engine-ui = { path = "../ui" }
 quent-ui = { path = "../../../crates/ui" }

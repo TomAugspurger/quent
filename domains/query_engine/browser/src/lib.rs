@@ -3,7 +3,13 @@
 
 //! Shared service and WASM bindings for browser-hosted query-engine analyzers.
 
+use std::collections::HashMap;
+
 use quent_analyzer::{AnalyzerError, AnalyzerResult};
+use quent_events::Event;
+use quent_nvtx_analyzer::{NvtxModel, NvtxModelBuilder};
+use quent_nvtx_events::NvtxEvent;
+use quent_nvtx_ui::{NvtxCatalog, NvtxViewportRequest, NvtxViewportResponse};
 use quent_query_engine_analyzer::{EngineEntity, QueryEngineModel, QueryEntity, ui::UiAnalyzer};
 use quent_query_engine_ui::{
     self as ui, EngineContexts, OperatorFilter, QueryFilter, ServerContract,
@@ -24,6 +30,7 @@ pub struct BrowserService<A> {
     analyzer: A,
     engine_id: Uuid,
     context_ids: Vec<Uuid>,
+    nvtx: HashMap<Uuid, NvtxModel>,
 }
 
 impl<A> BrowserService<A> {
@@ -33,7 +40,20 @@ impl<A> BrowserService<A> {
             analyzer,
             engine_id,
             context_ids,
+            nvtx: HashMap::new(),
         }
+    }
+
+    /// Attach context-scoped NVTX streams to this service.
+    pub fn with_nvtx_events(
+        mut self,
+        contexts: impl IntoIterator<Item = (Uuid, Vec<Event<NvtxEvent>>)>,
+    ) -> Self {
+        self.nvtx = contexts
+            .into_iter()
+            .map(|(id, events)| (id, NvtxModelBuilder::build(events)))
+            .collect();
+        self
     }
 
     /// Access the model-specific analyzer.
@@ -121,6 +141,41 @@ where
         serialize(
             ServerContract::entities(self, parse_uuid(engine_id)?, parse_json(request)?).await,
         )
+    }
+
+    /// Serialize the NVTX catalog for one contributing context.
+    pub fn nvtx_catalog_json(
+        &self,
+        context_id: &str,
+        query_start: &str,
+    ) -> Result<String, BrowserError> {
+        let model = self
+            .nvtx
+            .get(&parse_uuid(context_id)?)
+            .ok_or(BrowserError::NotFound)?;
+        serialize(Ok(NvtxCatalog::from_model(model, parse_u64(query_start)?)))
+    }
+
+    /// Parse and execute one NVTX viewport request.
+    pub fn nvtx_viewport_json(
+        &self,
+        context_id: &str,
+        query_start: &str,
+        request: &str,
+    ) -> Result<String, BrowserError> {
+        let model = self
+            .nvtx
+            .get(&parse_uuid(context_id)?)
+            .ok_or(BrowserError::NotFound)?;
+        let query_start = parse_u64(query_start)?;
+        let catalog = NvtxCatalog::from_model(model, query_start);
+        let response = NvtxViewportResponse::from_model_with_catalog(
+            model,
+            &catalog,
+            parse_json::<NvtxViewportRequest>(request)?,
+        )
+        .map_err(|error| BrowserError::InvalidRequest(error.to_string()))?;
+        serialize(Ok(response))
     }
 }
 
@@ -306,6 +361,12 @@ fn parse_uuid(value: &str) -> Result<Uuid, BrowserError> {
     Uuid::parse_str(value).map_err(|error| BrowserError::InvalidRequest(error.to_string()))
 }
 
+fn parse_u64(value: &str) -> Result<u64, BrowserError> {
+    value
+        .parse()
+        .map_err(|error| BrowserError::InvalidRequest(format!("invalid timestamp: {error}")))
+}
+
 fn parse_json<T: DeserializeOwned>(body: &str) -> Result<T, BrowserError> {
     serde_json::from_str(body).map_err(|error| BrowserError::InvalidRequest(error.to_string()))
 }
@@ -445,6 +506,29 @@ macro_rules! export_wasm_browser_server {
                 self.inner
                     .entities_json(engine_id, request)
                     .await
+                    .map_err(|error| error.to_js_value())
+            }
+
+            #[wasm_bindgen(wasm_bindgen = $crate::__wasm_bindgen, js_name = nvtxCatalog)]
+            pub fn nvtx_catalog_js(
+                &self,
+                context_id: &str,
+                query_start: &str,
+            ) -> Result<String, $crate::__wasm_bindgen::JsValue> {
+                self.inner
+                    .nvtx_catalog_json(context_id, query_start)
+                    .map_err(|error| error.to_js_value())
+            }
+
+            #[wasm_bindgen(wasm_bindgen = $crate::__wasm_bindgen, js_name = nvtxViewport)]
+            pub fn nvtx_viewport_js(
+                &self,
+                context_id: &str,
+                query_start: &str,
+                request: &str,
+            ) -> Result<String, $crate::__wasm_bindgen::JsValue> {
+                self.inner
+                    .nvtx_viewport_json(context_id, query_start, request)
                     .map_err(|error| error.to_js_value())
             }
         }
