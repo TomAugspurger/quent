@@ -34,6 +34,11 @@ fn generates_opt_in_nvtx_capture_when_enabled() {
     assert!(
         bridge
             .content
+            .contains("extern \"C\" fn InitializeInjectionNvtxExtension(")
+    );
+    assert!(
+        bridge
+            .content
             .contains("quent_nvtx_bridge::Capture::install(")
     );
     assert!(bridge.content.contains("struct NvtxCollectorContext"));

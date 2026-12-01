@@ -966,6 +966,16 @@ fn context(
                 };
                 unsafe { nvtx_injection::InitializeInjectionNvtx2(get_export_table) }
             }
+
+            /// Accept NVTX extension initialization so clients keep this
+            /// injection library loaded; core callbacks use the entry above.
+            #[unsafe(no_mangle)]
+            #[allow(non_snake_case)]
+            pub extern "C" fn InitializeInjectionNvtxExtension(
+                _module_info: *mut std::ffi::c_void,
+            ) -> std::ffi::c_int {
+                1
+            }
         }
     });
     quote! {
