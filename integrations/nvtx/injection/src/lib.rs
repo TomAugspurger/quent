@@ -12,8 +12,10 @@
 //! # In-process setup
 //!
 //! Enable the `static-injection` feature and link this crate into the application.
-//! Runtime loading through `NVTX_INJECTION64_PATH` is not supported because a
-//! separately loaded library would not share the application's installed hook.
+//! A separately built runtime-injection library would not share the
+//! application's installed hook. A consumer may, however, export the standard
+//! `InitializeInjectionNvtx2` entry from the same shared object and point
+//! `NVTX_INJECTION64_PATH` at that object.
 //!
 //! # Example
 //!

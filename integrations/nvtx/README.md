@@ -10,8 +10,10 @@ thread names, resources, and the core payload union) from an application and
 turns them into Quent events.
 
 The application owns its Quent context and exporter, emits NVTX annotations,
-and links a small shim so NVTX initializes capture **in-process**. Runtime
-loading through `NVTX_INJECTION64_PATH` is not supported.
+and links a small shim so NVTX initializes capture **in-process**. Generated
+Python extensions also export NVTX's runtime-injection entry point, allowing
+other DSOs in the Python process to load that same extension through
+`NVTX_INJECTION64_PATH` and share its installed capture hook.
 
 **In-process capture requires 64-bit Linux.** `nvtx-injection` enforces this at
 compile time. The event types, analyzer, server, and UI build without the

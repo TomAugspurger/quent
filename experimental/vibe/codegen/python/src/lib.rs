@@ -948,7 +948,24 @@ fn context(
         }
     });
     let nvtx_close = nvtx_enabled.then(|| quote! { self.nvtx_capture.take(); });
+    let nvtx_dynamic_entry = nvtx_enabled.then(|| {
+        quote! {
+            /// NVTX runtime-injection entry point for events emitted by other DSOs.
+            #[unsafe(no_mangle)]
+            #[allow(non_snake_case)]
+            pub unsafe extern "C" fn InitializeInjectionNvtx2(
+                get_export_table: *mut std::ffi::c_void,
+            ) -> std::ffi::c_int {
+                // SAFETY: NVTX supplies an accessor with the ABI required by
+                // `InitializeInjectionNvtx2`.
+                let get_export_table = unsafe { std::mem::transmute(get_export_table) };
+                unsafe { nvtx_injection::InitializeInjectionNvtx2(get_export_table) }
+            }
+        }
+    });
     quote! {
+        #nvtx_dynamic_entry
+
         #[allow(dead_code)]
         enum ExporterKind { Noop, #option_variant }
 
