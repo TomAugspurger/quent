@@ -974,6 +974,7 @@ fn context(
         impl PyContext {
             #[new]
             #constructor_signature
+            #[allow(clippy::type_complexity)]
             pub fn new(
                 options: Option<PyRef<'_, PyExporterOptions>>
                 #constructor_capture_parameter
