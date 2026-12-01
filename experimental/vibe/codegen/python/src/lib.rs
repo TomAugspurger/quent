@@ -958,7 +958,12 @@ fn context(
             ) -> std::ffi::c_int {
                 // SAFETY: NVTX supplies an accessor with the ABI required by
                 // `InitializeInjectionNvtx2`.
-                let get_export_table = unsafe { std::mem::transmute(get_export_table) };
+                let get_export_table = unsafe {
+                    std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        Option<unsafe extern "C" fn(u32) -> *const std::ffi::c_void>,
+                    >(get_export_table)
+                };
                 unsafe { nvtx_injection::InitializeInjectionNvtx2(get_export_table) }
             }
         }
